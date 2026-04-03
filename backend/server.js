@@ -4,20 +4,33 @@ import cors from "cors";
 
 const app = express();
 app.use(cors());
-app.use(bodyParser.json());
+app.use(express.json());
 
 const PORT = 5000;
 
 app.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);
 }); 
-app.post("/cars", (req, res) => {
+
+pp.post("/cars", (req, res) => {
     const { PlateNumber, CarType, CarSize, DriverName, PhoneNumber } = req.body;
 
-    const sql = "INSERT INTO Car VALUES (?, ?, ?, ?, ?)";
+    if (!PlateNumber || !CarType || !CarSize || !DriverName || !PhoneNumber) {
+        return res.status(400).json({ error: "All fields are required" });
+    }
+
+    const sql = `
+    INSERT INTO Car (PlateNumber, CarType, CarSize, DriverName, PhoneNumber)
+    VALUES (?, ?, ?, ?, ?)
+    `;
+
     db.query(sql, [PlateNumber, CarType, CarSize, DriverName, PhoneNumber], (err, result) => {
-        if (err) return res.json(err);
-        res.json("Car added successfully");
+        if (err) {
+            console.error(err);
+            return res.status(500).json({ error: "Database error" });
+        }
+
+        res.json({ message: "Car added successfully" });
     });
 });
 
