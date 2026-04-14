@@ -1,96 +1,144 @@
 import express from "express";
-import db from "./db.js";
+import mysql from "mysql2";
 import cors from "cors";
+import session from "express-session";
 
 const app = express();
+
+// ================== MIDDLEWARE ==================
 app.use(cors());
 app.use(express.json());
 
-const PORT = 5000;
+app.use(session({
+  secret: "cwsms-secret",
+  resave: false,
+  saveUninitialized: true
+}));
 
-app.listen(PORT, () => {
-    console.log(`Server running on port ${PORT}`);
-}); 
-
-pp.post("/cars", (req, res) => {
-    const { PlateNumber, CarType, CarSize, DriverName, PhoneNumber } = req.body;
-
-    if (!PlateNumber || !CarType || !CarSize || !DriverName || !PhoneNumber) {
-        return res.status(400).json({ error: "All fields are required" });
-    }
-
-    const sql = `
-    INSERT INTO Car (PlateNumber, CarType, CarSize, DriverName, PhoneNumber)
-    VALUES (?, ?, ?, ?, ?)
-    `;
-
-    db.query(sql, [PlateNumber, CarType, CarSize, DriverName, PhoneNumber], (err, result) => {
-        if (err) {
-            console.error(err);
-            return res.status(500).json({ error: "Database error" });
-        }
-
-        res.json({ message: "Car added successfully" });
-    });
+// ================== DATABASE ==================
+const db = mysql.createConnection({
+  host: "localhost",
+  user: "root",
+  password: "",
+  database: "CWSMS"
 });
 
-app.post("/service", (req, res) => {
-    const { PlateNumber, PackageNumber, ServiceDate } = req.body;
-
-    const sql = "INSERT INTO ServicePackage (PlateNumber, PackageNumber, ServiceDate) VALUES (?, ?, ?)";
-    db.query(sql, [PlateNumber, PackageNumber, ServiceDate], (err, result) => {
-        if (err) return res.json(err);
-        res.json("Service recorded successfully");
-    });
+db.connect((err) => {
+  if (err) console.log(err);
+  else console.log("Connected to MySQL ✅");
 });
 
-app.post("/payment", (req, res) => {
-    const { RecordNumber, AmountPaid, PaymentDate } = req.body;
+// ================== AUTH MIDDLEWARE ==================
+const isAuthenticated = (req, res, next) => {
+  if (!req.session.user) {
+    return res.status(401).json("Please login first");
+  }
+  next();
+};
 
-    const sql = "INSERT INTO Payment (RecordNumber, AmountPaid, PaymentDate) VALUES (?, ?, ?)";
-    db.query(sql, [RecordNumber, AmountPaid, PaymentDate], (err, result) => {
-        if (err) return res.json(err);
-        res.json("Payment added successfully");
-    });
+// ================== LOGIN ==================
+app.post("/login", (req, res) => {
+  const { username, password } = req.body;
+
+  if (username === "admin" && password === "1234") {
+    req.session.user = { username };
+    res.json("Login successful");
+  } else {
+    res.status(401).json("Invalid credentials");
+  }
 });
 
-
-app.get("/service", (req, res) => {
-    const sql = `
-        SELECT sp.RecordNumber, c.PlateNumber, p.PackageName, p.PackageDescription,
-               sp.ServiceDate
-        FROM ServicePackage sp
-        JOIN Car c ON sp.PlateNumber = c.PlateNumber
-        JOIN Package p ON sp.PackageNumber = p.PackageNumber
-    `;
-    db.query(sql, (err, result) => {
-        if (err) return res.json(err);
-        res.json(result);
-    });
+// ================== LOGOUT ==================
+app.get("/logout", (req, res) => {
+  req.session.destroy();
+  res.json("Logged out");
 });
 
-app.delete("/service/:id", (req, res) => {
-    const { id } = req.params;
-
-    const sql = "DELETE FROM ServicePackage WHERE RecordNumber=?";
-    db.query(sql, [id], (err, result) => {
-        if (err) return res.json(err);
-        res.json("Service deleted successfully");
-    });
+// ================== CHECK SESSION ==================
+app.get("/check", (req, res) => {
+  if (req.session.user) {
+    res.json(req.session.user);
+  } else {
+    res.status(401).json("Not logged in");
+  }
 });
 
+// ================== CAR ==================
+app.post("/cars", isAuthenticated, (req, res) => {
+  const { PlateNumber, CarType, CarSize, DriverName, PhoneNumber } = req.body;
 
-app.get("/report", (req, res) => {
-    const sql = `
-        SELECT c.PlateNumber, p.PackageName, p.PackageDescription,
-               pay.AmountPaid, pay.PaymentDate
-        FROM Payment pay
-        JOIN ServicePackage sp ON pay.RecordNumber = sp.RecordNumber
-        JOIN Car c ON sp.PlateNumber = c.PlateNumber
-        JOIN Package p ON sp.PackageNumber = p.PackageNumber
-    `;
-    db.query(sql, (err, result) => {
-        if (err) return res.json(err);
-        res.json(result);
-    });
+  const sql = "INSERT INTO Car VALUES (?, ?, ?, ?, ?)";
+  db.query(sql, [PlateNumber, CarType, CarSize, DriverName, PhoneNumber], (err) => {
+    if (err) return res.json(err);
+    res.json("Car added successfully");
+  });
+});
+
+// ================== SERVICE ==================
+
+// GET
+app.get("/service", isAuthenticated, (req, res) => {
+  const sql = `
+    SELECT sp.RecordNumber, c.PlateNumber, p.PackageName
+    FROM ServicePackage sp
+    JOIN Car c ON sp.PlateNumber = c.PlateNumber
+    JOIN Package p ON sp.PackageNumber = p.PackageNumber
+  `;
+
+  db.query(sql, (err, result) => {
+    if (err) return res.json(err);
+    res.json(result);
+  });
+});
+
+// POST
+app.post("/service", isAuthenticated, (req, res) => {
+  const { PlateNumber, PackageNumber, ServiceDate } = req.body;
+
+  const sql = "INSERT INTO ServicePackage (PlateNumber, PackageNumber, ServiceDate) VALUES (?, ?, ?)";
+  db.query(sql, [PlateNumber, PackageNumber, ServiceDate], (err) => {
+    if (err) return res.json(err);
+    res.json("Service added");
+  });
+});
+
+// DELETE
+app.delete("/service/:id", isAuthenticated, (req, res) => {
+  db.query("DELETE FROM ServicePackage WHERE RecordNumber=?", [req.params.id], (err) => {
+    if (err) return res.json(err);
+    res.json("Service deleted");
+  });
+});
+
+// ================== PAYMENT ==================
+app.post("/payment", isAuthenticated, (req, res) => {
+  const { RecordNumber, AmountPaid, PaymentDate } = req.body;
+
+  const sql = "INSERT INTO Payment (RecordNumber, AmountPaid, PaymentDate) VALUES (?, ?, ?)";
+  db.query(sql, [RecordNumber, AmountPaid, PaymentDate], (err) => {
+    if (err) return res.json(err);
+    res.json("Payment added");
+  });
+});
+
+// ================== REPORT ==================
+app.get("/report", isAuthenticated, (req, res) => {
+  const sql = `
+    SELECT c.PlateNumber, p.PackageName, p.PackageDescription,
+           pay.AmountPaid, pay.PaymentDate
+    FROM Payment pay
+    JOIN ServicePackage sp ON pay.RecordNumber = sp.RecordNumber
+    JOIN Car c ON sp.PlateNumber = c.PlateNumber
+    JOIN Package p ON sp.PackageNumber = p.PackageNumber
+  `;
+
+  db.query(sql, (err, result) => {
+    if (err) return res.json(err);
+    res.json(result);
+  });
+});
+
+// ================== SERVER ==================
+app.listen(5000, () => {
+  console.log("Server running on port 5000 🚀");
 });
